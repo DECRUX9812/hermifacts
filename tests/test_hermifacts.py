@@ -548,6 +548,11 @@ def test_pwa_shell_sandbox_and_assets(isolated_env):
     assert "unsafe-eval" not in injected
     assert injected.index("Content-Security-Policy") < injected.index("<body>")
 
+    poisoned = "<script>const marker='<head>';</script><script src='https://evil.example/x.js'></script>"
+    poisoned_injected = pwa.inject_guest_sdk(poisoned, app)
+    assert poisoned_injected.index("Content-Security-Policy") < poisoned_injected.index("https://evil.example/x.js")
+    assert poisoned_injected.index("Content-Security-Policy") < poisoned_injected.index("const marker")
+
     manifest = pwa.build_manifest(app)
     assert manifest["display"] == "standalone"
     assert manifest["start_url"] == "/api/plugins/hermifacts/pwa/pwa-demo/"

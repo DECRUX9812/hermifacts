@@ -286,20 +286,17 @@ def guest_sdk_script(app: dict[str, Any], initial_params: dict[str, Any] | None 
 
 
 def inject_guest_sdk(html: str, app: dict[str, Any], initial_params: dict[str, Any] | None = None) -> str:
-    """Inject ``window.hermesApp`` into the app HTML before its own scripts execute."""
+    """Inject the guest SDK/policy before every byte of untrusted app HTML.
+
+    Do not search for ``<head>``: that string can occur inside a script, comment,
+    or malformed document. A deterministic trusted prolog makes the HTML parser
+    encounter the CSP before any attacker-controlled token; later ``html``/``head``
+    tags in the original document are ignored or folded into the already-open
+    document while their scripts still execute only after the policy.
+    """
     snippet = guest_sdk_script(app, initial_params)
     raw = html or ""
-    lower = raw.lower()
-    idx = lower.find("<head>")
-    if idx != -1:
-        pos = idx + len("<head>")
-        return raw[:pos] + "\n" + snippet + "\n" + raw[pos:]
-    idx2 = lower.find("<html")
-    if idx2 != -1:
-        end = raw.find(">", idx2)
-        if end != -1:
-            return raw[:end + 1] + "\n<head>" + snippet + "</head>\n" + raw[end + 1:]
-    return "<!doctype html><html><head><meta charset='utf-8'>" + snippet + "</head><body>" + raw + "</body></html>"
+    return "<!doctype html><html><head><meta charset='utf-8'>" + snippet + "\n" + raw + "\n</body></html>"
 
 
 def render_pwa_shell(app: dict[str, Any]) -> str:
