@@ -79,6 +79,26 @@ def _now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def compute_legacy_code_hash(html: str, inputs: list[dict[str, Any]] | None = None) -> str:
+    """The ambiguous pre-v0.1.3 digest, retained only to recognize old share bundles."""
+    h = hashlib.sha256()
+    h.update((html or "").encode("utf-8"))
+    if inputs:
+        h.update(b"\n--INPUTS--\n")
+        h.update(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    return h.hexdigest()
+
+
+def bundle_hash_matches(html: str, inputs: list[dict[str, Any]], declared: str) -> bool:
+    """Validate a bundle hash without ever accepting legacy digests for approvals."""
+    if not declared:
+        return False
+    return declared in {
+        compute_code_hash(html, inputs),
+        compute_legacy_code_hash(html, inputs),
+    }
+
+
 def _validate_tier(tier: str) -> str:
     t = (tier or "sandbox").strip().lower()
     if t not in TIER_ORDER:
@@ -610,7 +630,7 @@ class HermifactsStore:
         # The bundle's own code_hash is only a claim; the store recomputed it from the
         # bytes it actually holds. Report a disagreement instead of trusting either.
         declared = str(bundle.get("code_hash") or "").strip()
-        app["hash_matches_bundle"] = bool(declared) and declared == app.get("code_hash")
+        app["hash_matches_bundle"] = bundle_hash_matches(html, inputs, declared)
         app["hash_declared"] = declared
         app["import_renamed_from"] = renamed_from
         app["imported"] = True
@@ -651,7 +671,7 @@ class HermifactsStore:
             "html_bytes": len(html.encode("utf-8")),
             "code_hash": computed,
             "code_hash_short": computed[:12],
-            "hash_matches_bundle": bool(declared) and declared == computed,
+            "hash_matches_bundle": bundle_hash_matches(html, inputs, declared),
             "starts_in_sandbox": True,
         }
 

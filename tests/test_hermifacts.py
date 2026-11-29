@@ -35,6 +35,7 @@ from hermifacts import launcher, pwa, runtime, store, tools
 from hermifacts.store import (
     HermifactsStore,
     compute_code_hash,
+    compute_legacy_code_hash,
     decode_share_token,
     encode_share_token,
 )
@@ -393,6 +394,30 @@ def test_import_reports_hash_mismatch_and_pins_to_real_bytes(isolated_env):
 
     honest = st.import_bundle(dict(st.export_bundle("src")))  # untouched bundle matches
     assert honest["hash_matches_bundle"] is True
+
+
+def test_legacy_bundle_hash_is_recognized_but_never_approval_pinning(isolated_env):
+    st = HermifactsStore(root=isolated_env.data_root)
+    html = "<p>legacy</p>"
+    inputs = [{"id": "x", "type": "text", "default": "a"}]
+    legacy_bundle = {
+        "schema": "hermifact.bundle.v1",
+        "id": "legacy-share",
+        "name": "Legacy Share",
+        "html": html,
+        "inputs": inputs,
+        "code_hash": compute_legacy_code_hash(html, inputs),
+    }
+
+    preview = st.preview_bundle(legacy_bundle)
+    assert preview["hash_matches_bundle"] is True
+    assert preview["code_hash"] == compute_code_hash(html, inputs)
+
+    imported = st.import_bundle(legacy_bundle)
+    assert imported["hash_matches_bundle"] is True
+    assert imported["code_hash"] == compute_code_hash(html, inputs)
+    assert imported["approved_hash"] == ""
+    assert imported["effective_tier"] == "sandbox"
 
 
 def test_imported_bundle_with_elevated_request_lands_in_sandbox(isolated_env):
