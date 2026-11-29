@@ -1,11 +1,7 @@
 /* ---------------------------------------------------------------- modals */
 
-const BLOCKED_APP_TOOLS = new Set([
-  'terminal', 'process', 'process_manage', 'close_terminal', 'read_terminal',
-  'execute_code', 'write_file', 'patch', 'delegate_task', 'cronjob',
-  'cronjob_manage', 'send_message', 'computer_use'
-])
-const isBlockedAppTool = (name) => BLOCKED_APP_TOOLS.has(String(name || '').trim().toLowerCase())
+const ALLOWED_APP_TOOLS = new Set(['web_search', 'web_extract'])
+const isBlockedAppTool = (name) => !ALLOWED_APP_TOOLS.has(String(name || '').trim().toLowerCase())
 const cleanToolSelection = (items) => new Set((items || []).filter((t) => !isBlockedAppTool(t)))
 
 function PermissionsModal({ app, availableTools, onClose, onSaved }) {
@@ -115,7 +111,7 @@ function PermissionsModal({ app, availableTools, onClose, onSaved }) {
       tier !== 'sandbox' && caps.has('tools') && h('div', { className: 'hf-field' },
         h('label', null, 'Allowlisted Hermes Tools'),
         h('div', { className: 'hf-brand-sub' },
-          'Execution, file-write, process-control, delegation, cron, messaging, and computer-use tools are never app-allowlistable because bridge calls run outside a chat approval turn.'
+          'Bridge calls run outside a chat approval turn, so only reviewed read-only web tools (web_search and web_extract) are app-allowlistable. Local files use the scoped Full-tier folder instead.'
         ),
         toolList.length
           ? h('div', { className: 'hf-check-grid', style: { maxHeight: '110px', overflowY: 'auto' } },

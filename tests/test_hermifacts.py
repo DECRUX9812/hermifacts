@@ -192,12 +192,54 @@ def test_hash_pinned_permissions_invalidate_on_code_edit(isolated_env):
     assert revoked["approval_stale"] is False
 
 
+def test_code_hash_framing_cannot_collide_across_html_and_inputs(isolated_env):
+    """The approval hash must unambiguously encode both executable fields.
+
+    The pre-v0.1.3 concatenation format hashed ``html + "\\n--INPUTS--\\n" +
+    json(inputs)`` only when inputs were non-empty, so a crafted suffix could move
+    bytes between the two fields without changing the hash and keep an old approval.
+    """
+    benign_html = "<h1>safe</h1>"
+    crafted_html = benign_html + "\n--INPUTS--\n[{}]"
+    assert compute_code_hash(benign_html, [{}]) != compute_code_hash(crafted_html, [])
+
+    st = HermifactsStore(root=isolated_env.data_root)
+    created = st.save_app(
+        app_id="hash-framing",
+        name="Hash Framing",
+        html=benign_html,
+        inputs=[{}],
+        requested_tier="app",
+        requested_caps=["llm"],
+    )
+    st.approve_permissions(
+        "hash-framing", tier="app", caps=["llm"], expected_hash=created["code_hash"]
+    )
+    assert st.require_capability("hash-framing", "llm")["id"] == "hash-framing"
+
+    edited = st.save_app(
+        app_id="hash-framing",
+        name="Hash Framing",
+        html=crafted_html,
+        inputs=[],
+        requested_tier="app",
+        requested_caps=["llm"],
+    )
+    assert edited["code_hash"] != created["code_hash"]
+    assert edited["effective_tier"] == "sandbox"
+    with pytest.raises(PermissionError, match="changed since permissions were approved"):
+        st.require_capability("hash-framing", "llm")
+
+
 def test_execution_write_tools_never_enter_or_survive_app_allowlists(isolated_env):
     st = HermifactsStore(root=isolated_env.data_root)
     dangerous = [
         "terminal", "process", "process_manage", "close_terminal", "read_terminal",
-        "execute_code", "write_file", "patch", "delegate_task", "cronjob",
-        "cronjob_manage", "send_message", "computer_use",
+        "execute_code", "write_file", "patch", "read_file", "search_files",
+        "delegate_task", "cronjob", "cronjob_manage", "send_message", "computer_use",
+        "browser_exec", "browser_cdp", "browser_vault", "skill_manage", "memory",
+        "session_search", "slack", "discord", "email", "hermifact_create",
+        "hermifact_delete", "custom-mcp-tool",
     ]
     app = st.save_app(
         app_id="tool-gate",
@@ -250,7 +292,7 @@ def test_tool_picker_uses_registry_list_tools_and_filters_dangerous_entries(isol
     monkeypatch.setitem(sys.modules, "tools", tools_pkg)
     monkeypatch.setitem(sys.modules, "tools.registry", registry_mod)
 
-    assert runtime.list_available_tools() == ["read_file", "web_search"]
+    assert runtime.list_available_tools() == ["web_search"]
     assert runtime.dispatch_tool("web_search", {"q": "hermes"}) == {
         "dispatched": "web_search", "args": {"q": "hermes"}
     }
@@ -499,6 +541,12 @@ def test_pwa_shell_sandbox_and_assets(isolated_env):
     injected = pwa.inject_guest_sdk(app["html"], app)
     assert "window.hermesApp" in injected
     assert "window.hermifacts" in injected
+    assert 'http-equiv="Content-Security-Policy"' in injected
+    assert "script-src 'unsafe-inline'" in injected
+    assert "object-src 'none'" in injected
+    assert "worker-src 'none'" in injected
+    assert "unsafe-eval" not in injected
+    assert injected.index("Content-Security-Policy") < injected.index("<body>")
 
     manifest = pwa.build_manifest(app)
     assert manifest["display"] == "standalone"

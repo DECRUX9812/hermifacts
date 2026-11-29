@@ -15,9 +15,9 @@ Turn interactive HTML/JS/CSS artifacts into **standalone installable PWA and nat
   - **Untrusted input is bounded**: a pasted link over 4 MB is refused before base64/zlib touch it, and decompression is capped so a crafted token cannot expand past the HTML limit.
 - **Hash-Pinned 3-Tier Permissions**:
   1. **Tier 1 (`sandbox`)**: Isolated iframe (`sandbox="allow-scripts allow-forms allow-downloads"`, never `allow-same-origin`) + per-app persistent KV storage.
-  2. **Tier 2 (`app`)**: Zero-API-key Hermes LLM calls, desktop notifications, and explicitly allowlisted Hermes tools.
+  2. **Tier 2 (`app`)**: Zero-API-key Hermes LLM calls, desktop notifications, and a fail-closed allowlist of reviewed read-only web tools (`web_search`, `web_extract`). Bridge calls happen outside chat turns, so execution, file, browser-control, memory/skill, messaging, delegation, cron, MCP, and plugin-defined tools are not app-allowlistable.
   3. **Tier 3 (`full`)**: Everything in App plus read/write confined to one explicitly approved local folder.
-  - Every elevated grant is cryptographically pinned to `SHA-256(html + inputs)`. Editing the code automatically locks elevated capabilities until re-approved.
+  - Every elevated grant is cryptographically pinned to an unambiguous length-prefixed `SHA-256(html + inputs)`. Editing the code automatically locks elevated capabilities until re-approved. A CSP inside the sandbox permits the reviewed inline scripts but blocks mutable external scripts, `eval()`, workers, nested frames, plugins, and base-tag rewriting so remote code cannot silently change after approval.
 
 ## Dashboard authentication note
 

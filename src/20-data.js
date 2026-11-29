@@ -135,7 +135,7 @@ const TIER_INFO = {
   app: {
     label: 'App',
     level: 'Tier 2',
-    desc: 'Zero-API-key Hermes LLM calls, desktop notifications, and allowlisted Hermes tools.'
+    desc: 'Zero-API-key Hermes LLM calls, desktop notifications, and reviewed read-only web tools.'
   },
   full: {
     label: 'Full',

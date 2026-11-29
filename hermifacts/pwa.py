@@ -156,6 +156,24 @@ self.addEventListener('fetch', (e) => {{
 """
 
 
+# Apps are declared as self-contained HTML/JS/CSS. This CSP keeps the hash review
+# meaningful: inline scripts in the reviewed HTML may run, but mutable external
+# scripts, eval(), nested frames, workers, plugins, and base-tag rewriting may not.
+# Network access remains available for application data over HTTPS; the privileged
+# Hermes bridge is intentionally reached only through postMessage to the host shell.
+GUEST_CSP = (
+    "default-src 'none'; "
+    "script-src 'unsafe-inline'; "
+    "style-src 'unsafe-inline'; "
+    "img-src data: blob: https:; "
+    "font-src data: https:; "
+    "connect-src https:; "
+    "media-src data: blob: https:; "
+    "form-action https:; "
+    "object-src 'none'; base-uri 'none'; frame-src 'none'; worker-src 'none'"
+)
+
+
 def guest_sdk_script(app: dict[str, Any], initial_params: dict[str, Any] | None = None) -> str:
     """JavaScript snippet injected into every sandboxed Hermifact iframe.
 
@@ -179,7 +197,8 @@ def guest_sdk_script(app: dict[str, Any], initial_params: dict[str, Any] | None 
 
     meta_json = json.dumps(meta).replace("</", r"<\/")
     params_json = json.dumps(params_init).replace("</", r"<\/")
-    return f"""<script>
+    return f"""<meta http-equiv="Content-Security-Policy" content="{GUEST_CSP}">
+<script>
 (function() {{
   const APP_META = {meta_json};
   let _seq = 1;
