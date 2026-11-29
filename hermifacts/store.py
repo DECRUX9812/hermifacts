@@ -22,29 +22,16 @@ from . import runtime
 TIERS = ("sandbox", "app", "full")
 TIER_ORDER = {"sandbox": 0, "app": 1, "full": 2}
 
-APP_CAPABILITIES = frozenset({"llm", "notify", "tools", "window"})
-FULL_CAPABILITIES = frozenset({"fs", "exec"})
+APP_CAPABILITIES = frozenset({"llm", "notify", "tools"})
+FULL_CAPABILITIES = frozenset({"fs"})
 ALL_CAPABILITIES = APP_CAPABILITIES | FULL_CAPABILITIES
 
-# Hermifact bridge calls happen outside a chat turn, so tools that can execute,
-# write, delegate, schedule, control the desktop, or message the world are never
-# app-allowlistable. Users can still run those tools through Hermes itself, where
-# the normal turn/approval machinery is present.
-APP_TOOL_DENYLIST = frozenset({
-    "terminal",
-    "process",
-    "process_manage",
-    "close_terminal",
-    "read_terminal",
-    "execute_code",
-    "write_file",
-    "patch",
-    "delegate_task",
-    "cronjob",
-    "cronjob_manage",
-    "send_message",
-    "computer_use",
-})
+# Hermifact bridge calls happen outside a chat turn. Hermes tool entries carry no
+# machine-readable side-effect/risk metadata, and plugin/MCP tools can be named
+# anything, so a denylist cannot be complete. The bridge therefore fails closed:
+# only these reviewed, read-only web tools may be allowlisted to an app. Local file
+# access belongs to the hash-approved, single-root ``fs`` capability instead.
+APP_TOOL_ALLOWLIST = frozenset({"web_search", "web_extract"})
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 MAX_HTML_BYTES = 2 * 1024 * 1024  # 2 MiB
@@ -68,7 +55,32 @@ def slugify(text: str) -> str:
 
 
 def compute_code_hash(html: str, inputs: list[dict[str, Any]] | None = None) -> str:
-    """Deterministic SHA-256 fingerprint of an app's executable content + parameter schema."""
+    """Deterministic SHA-256 fingerprint of an app's executable content + parameter schema.
+
+    The two fields are length-prefixed and domain-separated. Concatenating raw HTML
+    with a separator string is ambiguous because the HTML may itself contain that
+    separator; such a collision would let edited code retain an old approval.
+    """
+    html_bytes = (html or "").encode("utf-8")
+    clean_inputs = inputs if isinstance(inputs, list) else []
+    inputs_bytes = json.dumps(
+        clean_inputs, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    h = hashlib.sha256()
+    h.update(b"hermifact-code-v2\0")
+    h.update(len(html_bytes).to_bytes(8, "big"))
+    h.update(html_bytes)
+    h.update(len(inputs_bytes).to_bytes(8, "big"))
+    h.update(inputs_bytes)
+    return h.hexdigest()
+
+
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def compute_legacy_code_hash(html: str, inputs: list[dict[str, Any]] | None = None) -> str:
+    """The ambiguous pre-v0.1.3 digest, retained only to recognize old share bundles."""
     h = hashlib.sha256()
     h.update((html or "").encode("utf-8"))
     if inputs:
@@ -77,8 +89,14 @@ def compute_code_hash(html: str, inputs: list[dict[str, Any]] | None = None) -> 
     return h.hexdigest()
 
 
-def _now_iso() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def bundle_hash_matches(html: str, inputs: list[dict[str, Any]], declared: str) -> bool:
+    """Validate a bundle hash without ever accepting legacy digests for approvals."""
+    if not declared:
+        return False
+    return declared in {
+        compute_code_hash(html, inputs),
+        compute_legacy_code_hash(html, inputs),
+    }
 
 
 def _validate_tier(tier: str) -> str:
@@ -103,7 +121,7 @@ def _clean_caps(caps: list[str] | None, tier: str) -> list[str]:
 
 
 def is_blocked_app_tool(tool_name: str) -> bool:
-    return str(tool_name or "").strip().lower() in APP_TOOL_DENYLIST
+    return str(tool_name or "").strip().lower() not in APP_TOOL_ALLOWLIST
 
 
 def _clean_str_list(items: list[str] | None, max_items: int = 40) -> list[str]:
@@ -493,7 +511,7 @@ class HermifactsStore:
             if is_blocked_app_tool(tool_name):
                 self.record_audit(app_id, f"tool:{tool_name}", "denied", "tool class cannot be allowlisted to apps")
                 raise PermissionError(
-                    f"Tool '{tool_name}' can execute, write, schedule, delegate, or message outside a chat turn and cannot be allowlisted to a Hermifact."
+                    f"Tool '{tool_name}' cannot be allowlisted to a Hermifact. Bridge calls run outside a chat turn, so only reviewed read-only web tools ({', '.join(sorted(APP_TOOL_ALLOWLIST))}) are available."
                 )
             if tool_name not in app["effective_tools"]:
                 self.record_audit(app_id, f"tool:{tool_name}", "denied", "tool not in app allowlist")
@@ -612,7 +630,7 @@ class HermifactsStore:
         # The bundle's own code_hash is only a claim; the store recomputed it from the
         # bytes it actually holds. Report a disagreement instead of trusting either.
         declared = str(bundle.get("code_hash") or "").strip()
-        app["hash_matches_bundle"] = bool(declared) and declared == app.get("code_hash")
+        app["hash_matches_bundle"] = bundle_hash_matches(html, inputs, declared)
         app["hash_declared"] = declared
         app["import_renamed_from"] = renamed_from
         app["imported"] = True
@@ -653,7 +671,7 @@ class HermifactsStore:
             "html_bytes": len(html.encode("utf-8")),
             "code_hash": computed,
             "code_hash_short": computed[:12],
-            "hash_matches_bundle": bool(declared) and declared == computed,
+            "hash_matches_bundle": bundle_hash_matches(html, inputs, declared),
             "starts_in_sandbox": True,
         }
 

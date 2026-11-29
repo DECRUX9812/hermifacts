@@ -100,7 +100,7 @@ def health() -> dict[str, Any]:
     return {
         "ok": True,
         "plugin": "hermifacts",
-        "version": "0.1.2",
+        "version": "0.1.3",
         "model_ready": rt.model_ready(),
         "data_root": str(st.root),
         "platform": platform.system().lower(),
